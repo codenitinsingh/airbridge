@@ -5,14 +5,19 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
 import android.service.quicksettings.TileService
+import android.view.Gravity
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import kotlinx.coroutines.CoroutineScope
@@ -28,30 +33,137 @@ import java.net.ServerSocket
 import java.net.Socket
 
 class MainActivity : AppCompatActivity() {
+
+    private fun glassPanel(fillHex: String, strokeHex: String, radiusDp: Float = 20f): GradientDrawable {
+        val density = resources.displayMetrics.density
+        return GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = radiusDp * density
+            setColor(Color.parseColor(fillHex))
+            setStroke((1 * density).toInt().coerceAtLeast(1), Color.parseColor(strokeHex))
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val prefs = getSharedPreferences("airbridge", MODE_PRIVATE)
+        val d = resources.displayMetrics.density
+        fun dp(v: Int) = (v * d).toInt()
 
-        val layout = LinearLayout(this).apply {
+        val rootScroll = ScrollView(this).apply {
+            setBackgroundColor(Color.parseColor("#080C14"))
+            isFillViewport = true
+        }
+
+        val container = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(48, 64, 48, 48)
+            setPadding(dp(20), dp(40), dp(20), dp(28))
         }
-        val title = TextView(this).apply {
-            text = "AirBridge — Zero-Bloat LAN Sync"
-            textSize = 20f
-        }
-        val secretInput = EditText(this).apply {
-            hint = "Pairing Secret"
-            setText(prefs.getString("secret", "airbridge-local-dev-secret"))
-        }
-        val hostInput = EditText(this).apply {
-            hint = "Windows PC IP (auto via beacon or manual)"
-            setText(prefs.getString("host", "192.168.1.10"))
-        }
-        val statusText = TextView(this).apply { text = "LAN Listener Active (:47777)" }
-        val sendClipBtn = Button(this).apply { text = "Push Clipboard to Windows" }
 
-        // Start bidirectional LAN receiver (Text, Screenshot Image, File)
+        // Top Header + Pill Badge
+        val badge = TextView(this).apply {
+            text = "LOCAL-FIRST LAN + BLE • ZERO CLOUD"
+            textSize = 11f
+            typeface = Typeface.MONOSPACE
+            setTextColor(Color.parseColor("#38BDF8"))
+            setPadding(dp(12), dp(6), dp(12), dp(6))
+            background = glassPanel("#1A38BDF8", "#4438BDF8", 99f)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(12) }
+        }
+
+        val title = TextView(this).apply {
+            text = "AirBridge"
+            textSize = 28f
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            setTextColor(Color.parseColor("#F8FAFC"))
+        }
+
+        val subtitle = TextView(this).apply {
+            text = "Instant AES-256-GCM clipboard, screenshot & file bridge."
+            textSize = 14f
+            setTextColor(Color.parseColor("#94A3B8"))
+            setPadding(0, dp(4), 0, dp(20))
+        }
+
+        // Frosted Glass Pairing Card
+        val pairingCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(18), dp(18), dp(18), dp(18))
+            background = glassPanel("#CC111827", "#26FFFFFF", 20f)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(16) }
+        }
+
+        val cardTitle = TextView(this).apply {
+            text = "Encrypted LAN Pairing"
+            textSize = 16f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.parseColor("#F8FAFC"))
+            setPadding(0, 0, 0, dp(10))
+        }
+
+        val secretInput = EditText(this).apply {
+            hint = "Shared Pairing Secret"
+            setHintTextColor(Color.parseColor("#64748B"))
+            setTextColor(Color.parseColor("#F8FAFC"))
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            background = glassPanel("#99090D16", "#22FFFFFF", 12f)
+            setText(prefs.getString("secret", "airbridge-local-dev-secret"))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(10) }
+        }
+
+        val hostInput = EditText(this).apply {
+            hint = "Windows PC IP (LAN)"
+            setHintTextColor(Color.parseColor("#64748B"))
+            setTextColor(Color.parseColor("#F8FAFC"))
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            background = glassPanel("#99090D16", "#22FFFFFF", 12f)
+            setText(prefs.getString("host", "192.168.1.10"))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(14) }
+        }
+
+        val sendClipBtn = Button(this).apply {
+            text = "Push Clipboard to Windows"
+            isAllCaps = false
+            textSize = 15f
+            setTextColor(Color.parseColor("#080C14"))
+            typeface = Typeface.DEFAULT_BOLD
+            background = glassPanel("#FF38BDF8", "#66FFFFFF", 14f)
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+        }
+
+        val statusCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(18), dp(16), dp(18), dp(16))
+            background = glassPanel("#B3111827", "#2038BDF8", 18f)
+        }
+
+        val statusLabel = TextView(this).apply {
+            text = "LIVE BRIDGE STATUS"
+            textSize = 11f
+            typeface = Typeface.MONOSPACE
+            setTextColor(Color.parseColor("#94A3B8"))
+        }
+
+        val statusText = TextView(this).apply {
+            text = "LAN Listener Active (:47777) • Ready"
+            textSize = 14f
+            setTextColor(Color.parseColor("#10B981"))
+            setPadding(0, dp(6), 0, 0)
+            gravity = Gravity.START
+        }
+
         val secret = secretInput.text.toString()
         CoroutineScope(Dispatchers.IO).launch {
             LanTransportClient.startInboundListener(this@MainActivity, 47777, secret) { msg ->
@@ -67,21 +179,32 @@ class MainActivity : AppCompatActivity() {
             val cm = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
             val clipText = cm.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString().orEmpty()
             if (clipText.isEmpty()) {
-                statusText.text = "Clipboard empty"
+                statusText.text = "Clipboard empty — copy text or use Quick Tile"
                 return@setOnClickListener
             }
             CoroutineScope(Dispatchers.IO).launch {
                 val ok = LanTransportClient.sendClipboard(host, 47777, sec, clipText)
-                runOnUiThread { statusText.text = if (ok) "Sent encrypted clipboard!" else "LAN send failed" }
+                runOnUiThread {
+                    statusText.text = if (ok) "Encrypted & beamed to $host:47777" else "LAN unreachable — verify IP / Wi-Fi"
+                }
             }
         }
 
-        layout.addView(title)
-        layout.addView(secretInput)
-        layout.addView(hostInput)
-        layout.addView(sendClipBtn)
-        layout.addView(statusText)
-        setContentView(layout)
+        pairingCard.addView(cardTitle)
+        pairingCard.addView(secretInput)
+        pairingCard.addView(hostInput)
+        pairingCard.addView(sendClipBtn)
+
+        statusCard.addView(statusLabel)
+        statusCard.addView(statusText)
+
+        container.addView(badge)
+        container.addView(title)
+        container.addView(subtitle)
+        container.addView(pairingCard)
+        container.addView(statusCard)
+        rootScroll.addView(container)
+        setContentView(rootScroll)
     }
 }
 

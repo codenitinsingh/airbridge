@@ -4,6 +4,7 @@ package tray
 
 import (
 	"log"
+	"os/exec"
 	"syscall"
 	"unsafe"
 )
@@ -109,6 +110,7 @@ func Run(stop chan struct{}, onStatus func()) {
 		case wmCommand:
 			switch wParam & 0xffff {
 			case cmdStatus:
+				_ = exec.Command("rundll32", "url.dll,FileProtocolHandler", "http://127.0.0.1:47778/").Start()
 				if onStatus != nil {
 					onStatus()
 				}

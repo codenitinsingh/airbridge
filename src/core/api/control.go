@@ -10,6 +10,40 @@ import (
 	"github.com/codenitinsingh/airbridge/src/core/discovery"
 )
 
+const trayGlassUI = `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AirBridge Local Tray Companion</title>
+<style>
+body{margin:0;background:#080c14;color:#f8fafc;font-family:system-ui,-apple-system,sans-serif;padding:24px}
+.wrap{max-width:720px;margin:0 auto}
+.glass{background:rgba(17,24,39,.72);border:1px solid rgba(255,255,255,.12);border-radius:16px;padding:18px;margin-bottom:14px}
+.pill{display:inline-block;padding:4px 10px;border-radius:99px;background:rgba(56,189,248,.14);border:1px solid rgba(56,189,248,.35);color:#38bdf8;font-size:12px}
+input,button{font:inherit;border-radius:10px;padding:10px 14px;border:1px solid rgba(255,255,255,.14);background:#0b111e;color:#f8fafc}
+button{background:#38bdf8;color:#080c14;font-weight:600;cursor:pointer;border:none}
+.row{display:flex;gap:8px;margin-top:10px}.row input{flex:1}
+.ev{padding:8px 0;border-bottom:1px solid rgba(255,255,255,.07);font-size:13px}
+</style></head><body><div class="wrap">
+<div class="glass"><span class="pill">100% Local LAN + BLE • Zero Cloud</span>
+<h1 style="margin:10px 0 4px;font-size:22px">AirBridge Tray Companion</h1>
+<div id="meta" style="color:#94a3b8;font-size:13px">Loading daemon metrics...</div></div>
+<div class="glass"><strong>Quick Push to Paired LAN Peers</strong>
+<div class="row"><input id="txt" placeholder="Type or paste text to beam over LAN..."><button onclick="push()">Send</button></div></div>
+<div class="glass"><strong>Recent LAN Transfers</strong><div id="hist" style="margin-top:8px"></div></div>
+</div><script>
+async function refresh(){
+ const h=await (await fetch('/health')).json();
+ document.getElementById('meta').textContent='Device: '+h.device+' | Daemon Heap: '+h.ram_kb+' KB | Active LAN Peers: '+h.peers;
+ const ev=await (await fetch('/api/history')).json();
+ document.getElementById('hist').innerHTML=(ev.events||[]).map(e=>'<div class="ev">['+e.direction+'] '+e.type+': '+e.preview.replace(/</g,'&lt;')+'</div>').join('')||'<div class="ev">No events yet.</div>';
+}
+async function push(){
+ const el=document.getElementById('txt'); if(!el.value)return;
+ await fetch('/api/clipboard',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:el.value})});
+ el.value=''; refresh();
+}
+refresh(); setInterval(refresh,3000);
+</script></body></html>`
+
 type SyncEvent struct {
 	Timestamp string `json:"timestamp"`
 	Direction string `json:"direction"`
@@ -40,6 +74,15 @@ func (s *Server) AddEvent(ev SyncEvent) {
 
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
+
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.Write([]byte(trayGlassUI))
+	})
 
 	mux.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) {
 		var m runtime.MemStats

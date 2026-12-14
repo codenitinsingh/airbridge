@@ -2,6 +2,10 @@
   "buildCommand": "cd src/web && npm install --no-audit --no-fund && npm run build",
   "outputDirectory": "src/web/dist",
   "framework": "vite",
+  "rewrites": [
+    { "source": "/privacy-policy", "destination": "/index.html" },
+    { "source": "/terms-of-service", "destination": "/index.html" }
+  ],
   "headers": [
     {
       "source": "/(.*)",
