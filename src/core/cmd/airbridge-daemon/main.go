@@ -1,6 +1,8 @@
 package main
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"log"
@@ -23,6 +25,20 @@ func envOr(k, fallback string) string {
 		return v
 	}
 	return fallback
+}
+
+func broadcastFrame(reg *discovery.Registry, key [32]byte, frameType byte, payload []byte) {
+	for _, peer := range reg.List() {
+		if peer.Addr == "" || peer.Port == 0 {
+			continue
+		}
+		conn, err := net.DialTimeout("tcp", fmt.Sprintf("%s:%d", peer.Addr, peer.Port), 3*time.Second)
+		if err != nil {
+			continue
+		}
+		_ = transfer.WriteEncryptedFrame(conn, key, frameType, payload)
+		_ = conn.Close()
+	}
 }
 
 func main() {
@@ -48,22 +64,12 @@ func main() {
 		DeviceName: deviceName,
 		Registry:   reg,
 		OnSendText: func(text string) error {
-			for _, peer := range reg.List() {
-				if peer.Addr == "" || peer.Port == 0 {
-					continue
-				}
-				conn, err := net.DialTimeout("tcp", fmt.Sprintf("%s:%d", peer.Addr, peer.Port), 3*time.Second)
-				if err != nil {
-					continue
-				}
-				_ = transfer.WriteEncryptedFrame(conn, key, abcrypto.TypeClipText, []byte(text))
-				_ = conn.Close()
-			}
+			broadcastFrame(reg, key, abcrypto.TypeClipText, []byte(text))
 			return nil
 		},
 	}
 
-	// 1. Start encrypted LAN TCP listener
+	// 1. Start encrypted LAN TCP listener (100% offline zero-cloud local bridge)
 	ln, err := net.Listen("tcp", lanAddr)
 	if err != nil {
 		log.Fatalf("lan listen failed: %v", err)
@@ -71,7 +77,6 @@ func main() {
 	defer ln.Close()
 
 	go func() {
-		var pendingMeta *transfer.FileMeta
 		for {
 			conn, err := ln.Accept()
 			if err != nil {
@@ -79,6 +84,7 @@ func main() {
 			}
 			go func(c net.Conn) {
 				defer c.Close()
+				var pendingMeta *transfer.FileMeta
 				for {
 					ftype, payload, err := transfer.ReadEncryptedFrame(c, key)
 					if err != nil {
@@ -90,6 +96,18 @@ func main() {
 						guard.MarkApplied(txt)
 						_ = clipboard.WriteText(txt)
 						srv.AddEvent(api.SyncEvent{Direction: "inbound", Type: "clip_text", Preview: txt})
+					case abcrypto.TypeClipImg:
+						guard.MarkAppliedImage(payload)
+						_ = clipboard.WriteImagePNG(payload)
+						sum := sha256.Sum256(payload)
+						meta := transfer.FileMeta{
+							Name:   fmt.Sprintf("screenshot_%d.png", time.Now().UnixMilli()),
+							Size:   int64(len(payload)),
+							SHA256: hex.EncodeToString(sum[:]),
+						}
+						if saved, err := transfer.SaveReceivedFile(downloadDir, meta, payload); err == nil {
+							srv.AddEvent(api.SyncEvent{Direction: "inbound", Type: "clip_image", Preview: filepath.Base(saved)})
+						}
 					case abcrypto.TypeFileMeta:
 						var m transfer.FileMeta
 						if json.Unmarshal(payload, &m) == nil {
@@ -117,11 +135,17 @@ func main() {
 	})
 	go discovery.StartListener(stop, roomHash, reg)
 
-	// 3. Start Win32 clipboard watcher
-	go clipboard.Watch(stop, guard, func(txt string) {
-		_ = srv.OnSendText(txt)
-		srv.AddEvent(api.SyncEvent{Direction: "outbound", Type: "clip_text", Preview: txt})
-	})
+	// 3. Start Win32 clipboard watcher (Text + Screenshot/Image)
+	go clipboard.Watch(stop, guard,
+		func(txt string) {
+			broadcastFrame(reg, key, abcrypto.TypeClipText, []byte(txt))
+			srv.AddEvent(api.SyncEvent{Direction: "outbound", Type: "clip_text", Preview: txt})
+		},
+		func(pngBytes []byte) {
+			broadcastFrame(reg, key, abcrypto.TypeClipImg, pngBytes)
+			srv.AddEvent(api.SyncEvent{Direction: "outbound", Type: "clip_image", Preview: fmt.Sprintf("%d bytes PNG", len(pngBytes))})
+		},
+	)
 
 	// 4. Start loopback-only control API
 	go func() {

@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -148,5 +149,60 @@ func TestClipboardGuardAndControlAPI(t *testing.T) {
 	srv.Handler().ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200 OK, got %d", rec.Code)
+	}
+}
+
+func TestLoopbackEncryptedImageTransfer(t *testing.T) {
+	key, _ := abcrypto.DeriveRoomKey("image-test-key")
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen failed: %v", err)
+	}
+	defer ln.Close()
+
+	// Minimal valid 1x1 PNG bytes
+	pngPayload := []byte{
+		0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
+		0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
+		0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+		0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4,
+		0x89, 0x00, 0x00, 0x00, 0x0A, 0x49, 0x44, 0x41,
+		0x54, 0x78, 0x9C, 0x63, 0x00, 0x01, 0x00, 0x00,
+		0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00,
+		0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE,
+		0x42, 0x60, 0x82,
+	}
+	destDir := t.TempDir()
+	done := make(chan error, 1)
+	go func() {
+		conn, err := ln.Accept()
+		if err != nil {
+			done <- err
+			return
+		}
+		defer conn.Close()
+		ftype, rxImg, err := transfer.ReadEncryptedFrame(conn, key)
+		if err != nil {
+			done <- err
+			return
+		}
+		if ftype != abcrypto.TypeClipImg {
+			done <- os.ErrInvalid
+			return
+		}
+		_, err = transfer.SaveReceivedFile(destDir, transfer.FileMeta{Name: "smoke_shot.png"}, rxImg)
+		done <- err
+	}()
+
+	client, err := net.Dial("tcp", ln.Addr().String())
+	if err != nil {
+		t.Fatalf("dial failed: %v", err)
+	}
+	defer client.Close()
+	if err := transfer.WriteEncryptedFrame(client, key, abcrypto.TypeClipImg, pngPayload); err != nil {
+		t.Fatalf("write image frame failed: %v", err)
+	}
+	if err := <-done; err != nil {
+		t.Fatalf("image transfer failed: %v", err)
 	}
 }

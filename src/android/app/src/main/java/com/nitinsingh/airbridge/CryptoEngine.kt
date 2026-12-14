@@ -49,4 +49,12 @@ object CryptoEngine {
             .put(ciphertext)
             .array()
     }
+
+    fun openFrame(key: ByteArray, frameType: Byte, iv: ByteArray, ciphertext: ByteArray): ByteArray {
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply {
+            init(Cipher.DECRYPT_MODE, SecretKeySpec(key, "AES"), GCMParameterSpec(128, iv))
+            updateAAD(byteArrayOf(frameType))
+        }
+        return cipher.doFinal(ciphertext)
+    }
 }
