@@ -3,17 +3,20 @@ package discovery
 import (
 	"encoding/json"
 	"net"
+	"strings"
 	"sync"
 	"time"
 )
 
 const (
-	MulticastAddr  = "239.255.77.77:47776" // Lightweight LAN discovery beacon
+	MulticastAddr  = "239.255.77.77:47776"
+	BroadcastPort  = 47776
 	BLEServiceUUID = "7A6F0001-9B1E-4C2D-8A11-414952425249"
 	RFCOMMSPP      = "00001101-0000-1000-8000-00805F9B34FB"
 )
 
 type PeerBeacon struct {
+	Type       string `json:"type,omitempty"`
 	DeviceName string `json:"device_name"`
 	Platform   string `json:"platform"`
 	Port       int    `json:"port"`
@@ -51,25 +54,103 @@ func (r *Registry) List() []PeerBeacon {
 	return out
 }
 
-// StartBeacon broadcasts this device's presence on the local LAN every 4 seconds.
-func StartBeacon(stop <-chan struct{}, self PeerBeacon) {
-	addr, err := net.ResolveUDPAddr("udp4", MulticastAddr)
+// LocalIPv4s returns active non-loopback, non-link-local IPv4 addresses on this machine.
+func LocalIPv4s() []string {
+	ifaces, err := net.Interfaces()
 	if err != nil {
-		return
+		return nil
 	}
-	conn, err := net.DialUDP("udp4", nil, addr)
+	var preferred, fallback []string
+	for _, iface := range ifaces {
+		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
+			continue
+		}
+		nameLower := strings.ToLower(iface.Name)
+		isVirtual := strings.Contains(nameLower, "vethernet") ||
+			strings.Contains(nameLower, "wsl") ||
+			strings.Contains(nameLower, "docker") ||
+			strings.Contains(nameLower, "vmware") ||
+			strings.Contains(nameLower, "virtualbox")
+		addrs, err := iface.Addrs()
+		if err != nil {
+			continue
+		}
+		for _, a := range addrs {
+			ipNet, ok := a.(*net.IPNet)
+			if !ok {
+				continue
+			}
+			ip4 := ipNet.IP.To4()
+			if ip4 == nil || ip4.IsLoopback() || ip4.IsLinkLocalUnicast() {
+				continue
+			}
+			if isVirtual {
+				fallback = append(fallback, ip4.String())
+			} else {
+				preferred = append(preferred, ip4.String())
+			}
+		}
+	}
+	return append(preferred, fallback...)
+}
+
+func broadcastTargets() []string {
+	targets := []string{MulticastAddr, "255.255.255.255:47776"}
+	ifaces, err := net.Interfaces()
+	if err != nil {
+		return targets
+	}
+	for _, iface := range ifaces {
+		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 || iface.Flags&net.FlagBroadcast == 0 {
+			continue
+		}
+		addrs, _ := iface.Addrs()
+		for _, a := range addrs {
+			ipNet, ok := a.(*net.IPNet)
+			if !ok {
+				continue
+			}
+			ip4 := ipNet.IP.To4()
+			mask := ipNet.Mask
+			if ip4 == nil || len(mask) != 4 || ip4.IsLoopback() || ip4.IsLinkLocalUnicast() {
+				continue
+			}
+			bcast := make(net.IP, 4)
+			for i := 0; i < 4; i++ {
+				bcast[i] = ip4[i] | ^mask[i]
+			}
+			targets = append(targets, bcast.String()+":47776")
+		}
+	}
+	return targets
+}
+
+// StartBeacon broadcasts this device's presence on LAN multicast + subnet UDP broadcasts every 3 seconds.
+func StartBeacon(stop <-chan struct{}, self PeerBeacon) {
+	conn, err := net.ListenPacket("udp4", ":0")
 	if err != nil {
 		return
 	}
 	defer conn.Close()
 
-	ticker := time.NewTicker(4 * time.Second)
+	ticker := time.NewTicker(3 * time.Second)
 	defer ticker.Stop()
 
 	send := func() {
+		self.Type = "beacon"
 		self.LastSeen = time.Now().Unix()
-		if payload, err := json.Marshal(self); err == nil {
-			_, _ = conn.Write(payload)
+		ips := LocalIPv4s()
+		if len(ips) > 0 {
+			self.Addr = ips[0]
+		}
+		payload, err := json.Marshal(self)
+		if err != nil {
+			return
+		}
+		for _, t := range broadcastTargets() {
+			if dst, err := net.ResolveUDPAddr("udp4", t); err == nil {
+				_, _ = conn.WriteTo(payload, dst)
+			}
 		}
 	}
 	send()
@@ -83,18 +164,26 @@ func StartBeacon(stop <-chan struct{}, self PeerBeacon) {
 	}
 }
 
-// StartListener listens for peer LAN discovery beacons matching roomHash.
-func StartListener(stop <-chan struct{}, roomHash string, reg *Registry) {
-	addr, err := net.ResolveUDPAddr("udp4", MulticastAddr)
-	if err != nil {
-		return
-	}
-	conn, err := net.ListenMulticastUDP("udp4", nil, addr)
+// StartListener listens on UDP :47776 for peer beacons and active DISCOVER probes from Android.
+func StartListener(stop <-chan struct{}, self PeerBeacon, reg *Registry) {
+	conn, err := net.ListenPacket("udp4", "0.0.0.0:47776")
 	if err != nil {
 		return
 	}
 	defer conn.Close()
 
+	// Also join multicast group best-effort
+	if maddr, err := net.ResolveUDPAddr("udp4", MulticastAddr); err == nil {
+		if mconn, err := net.ListenMulticastUDP("udp4", nil, maddr); err == nil {
+			defer mconn.Close()
+			go readDiscoveryLoop(stop, mconn, self, reg)
+		}
+	}
+
+	readDiscoveryLoop(stop, conn, self, reg)
+}
+
+func readDiscoveryLoop(stop <-chan struct{}, conn net.PacketConn, self PeerBeacon, reg *Registry) {
 	buf := make([]byte, 2048)
 	for {
 		select {
@@ -102,13 +191,31 @@ func StartListener(stop <-chan struct{}, roomHash string, reg *Registry) {
 			return
 		default:
 			_ = conn.SetReadDeadline(time.Now().Add(2 * time.Second))
-			n, src, err := conn.ReadFromUDP(buf)
+			n, src, err := conn.ReadFrom(buf)
 			if err != nil {
 				continue
 			}
 			var b PeerBeacon
-			if err := json.Unmarshal(buf[:n], &b); err == nil && b.RoomHash == roomHash {
-				b.Addr = src.IP.String()
+			if err := json.Unmarshal(buf[:n], &b); err != nil || b.RoomHash != self.RoomHash {
+				continue
+			}
+			udpSrc, ok := src.(*net.UDPAddr)
+			if !ok {
+				continue
+			}
+			if b.Type == "discover" {
+				reply := self
+				reply.Type = "beacon"
+				reply.LastSeen = time.Now().Unix()
+				if ips := LocalIPv4s(); len(ips) > 0 {
+					reply.Addr = ips[0]
+				}
+				if payload, err := json.Marshal(reply); err == nil {
+					_, _ = conn.WriteTo(payload, udpSrc)
+				}
+			}
+			if b.DeviceName != "" && b.DeviceName != self.DeviceName {
+				b.Addr = udpSrc.IP.String()
 				reg.Upsert(b)
 			}
 		}

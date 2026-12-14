@@ -9,6 +9,7 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
+import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
@@ -28,7 +29,9 @@ import java.io.DataInputStream
 import java.io.File
 import java.net.DatagramPacket
 import java.net.DatagramSocket
+import java.net.Inet4Address
 import java.net.InetAddress
+import java.net.NetworkInterface
 import java.net.ServerSocket
 import java.net.Socket
 
@@ -60,9 +63,8 @@ class MainActivity : AppCompatActivity() {
             setPadding(dp(20), dp(40), dp(20), dp(28))
         }
 
-        // Top Header + Pill Badge
         val badge = TextView(this).apply {
-            text = "LOCAL-FIRST LAN + BLE • ZERO CLOUD"
+            text = "LOCAL-FIRST LAN + BLE • AUTO-DISCOVERY"
             textSize = 11f
             typeface = Typeface.MONOSPACE
             setTextColor(Color.parseColor("#38BDF8"))
@@ -88,7 +90,6 @@ class MainActivity : AppCompatActivity() {
             setPadding(0, dp(4), 0, dp(20))
         }
 
-        // Frosted Glass Pairing Card
         val pairingCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(18), dp(18), dp(18), dp(18))
@@ -100,7 +101,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         val cardTitle = TextView(this).apply {
-            text = "Encrypted LAN Pairing"
+            text = "Auto-Discovered Wi-Fi Pairing"
             textSize = 16f
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(Color.parseColor("#F8FAFC"))
@@ -121,26 +122,48 @@ class MainActivity : AppCompatActivity() {
         }
 
         val hostInput = EditText(this).apply {
-            hint = "Windows PC IP (LAN)"
+            hint = "Searching Windows PC on Wi-Fi..."
             setHintTextColor(Color.parseColor("#64748B"))
             setTextColor(Color.parseColor("#F8FAFC"))
             setPadding(dp(14), dp(12), dp(14), dp(12))
             background = glassPanel("#99090D16", "#22FFFFFF", 12f)
-            setText(prefs.getString("host", "192.168.1.10"))
+            // No hardcoded dummy IP; load previously discovered IP if any
+            setText(prefs.getString("host", ""))
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = dp(14) }
+            ).apply { bottomMargin = dp(12) }
+        }
+
+        val btnRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        }
+
+        val scanBtn = Button(this).apply {
+            text = "Scan Wi-Fi"
+            isAllCaps = false
+            textSize = 14f
+            setTextColor(Color.parseColor("#F8FAFC"))
+            background = glassPanel("#CC1E293B", "#44FFFFFF", 14f)
+            setPadding(dp(14), dp(14), dp(14), dp(14))
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                rightMargin = dp(8)
+            }
         }
 
         val sendClipBtn = Button(this).apply {
-            text = "Push Clipboard to Windows"
+            text = "Push Clipboard"
             isAllCaps = false
-            textSize = 15f
+            textSize = 14f
             setTextColor(Color.parseColor("#080C14"))
             typeface = Typeface.DEFAULT_BOLD
             background = glassPanel("#FF38BDF8", "#66FFFFFF", 14f)
-            setPadding(dp(16), dp(14), dp(16), dp(14))
+            setPadding(dp(14), dp(14), dp(14), dp(14))
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.5f)
         }
 
         val statusCard = LinearLayout(this).apply {
@@ -157,43 +180,94 @@ class MainActivity : AppCompatActivity() {
         }
 
         val statusText = TextView(this).apply {
-            text = "LAN Listener Active (:47777) • Ready"
+            text = "Scanning Wi-Fi for AirBridge Windows daemon..."
             textSize = 14f
-            setTextColor(Color.parseColor("#10B981"))
+            setTextColor(Color.parseColor("#38BDF8"))
             setPadding(0, dp(6), 0, 0)
             gravity = Gravity.START
         }
 
-        val secret = secretInput.text.toString()
-        CoroutineScope(Dispatchers.IO).launch {
-            LanTransportClient.startInboundListener(this@MainActivity, 47777, secret) { msg ->
-                runOnUiThread { statusText.text = msg }
-            }
-        }
-
-        sendClipBtn.setOnClickListener {
-            val sec = secretInput.text.toString()
-            val host = hostInput.text.toString()
-            prefs.edit().putString("secret", sec).putString("host", host).apply()
-
-            val cm = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
-            val clipText = cm.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString().orEmpty()
-            if (clipText.isEmpty()) {
-                statusText.text = "Clipboard empty — copy text or use Quick Tile"
-                return@setOnClickListener
-            }
+        fun runAutoDiscovery(sec: String) {
             CoroutineScope(Dispatchers.IO).launch {
-                val ok = LanTransportClient.sendClipboard(host, 47777, sec, clipText)
+                val found = LanTransportClient.discoverWindowsHost(this@MainActivity, sec)
                 runOnUiThread {
-                    statusText.text = if (ok) "Encrypted & beamed to $host:47777" else "LAN unreachable — verify IP / Wi-Fi"
+                    if (found != null) {
+                        hostInput.setText(found.first)
+                        prefs.edit().putString("host", found.first).putString("secret", sec).apply()
+                        statusText.setTextColor(Color.parseColor("#10B981"))
+                        statusText.text = "Connected to ${found.second} (${found.first}:47777)"
+                    } else if (hostInput.text.isNullOrBlank()) {
+                        statusText.setTextColor(Color.parseColor("#FBBF24"))
+                        statusText.text = "PC not found yet — ensure same Wi-Fi & AirBridge.exe running"
+                    }
                 }
             }
         }
 
+        // Start bidirectional LAN receiver + automatic Wi-Fi discovery on launch
+        val initialSecret = secretInput.text.toString()
+        CoroutineScope(Dispatchers.IO).launch {
+            LanTransportClient.startInboundListener(this@MainActivity, 47777, initialSecret) { msg ->
+                runOnUiThread {
+                    statusText.setTextColor(Color.parseColor("#10B981"))
+                    statusText.text = msg
+                }
+            }
+        }
+        runAutoDiscovery(initialSecret)
+
+        scanBtn.setOnClickListener {
+            statusText.setTextColor(Color.parseColor("#38BDF8"))
+            statusText.text = "Scanning local Wi-Fi..."
+            runAutoDiscovery(secretInput.text.toString())
+        }
+
+        sendClipBtn.setOnClickListener {
+            val sec = secretInput.text.toString()
+            var host = hostInput.text.toString().trim()
+            val cm = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+            val clipText = cm.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString().orEmpty()
+            if (clipText.isEmpty()) {
+                statusText.setTextColor(Color.parseColor("#FBBF24"))
+                statusText.text = "Clipboard empty — copy text or use Quick Tile"
+                return@setOnClickListener
+            }
+
+            CoroutineScope(Dispatchers.IO).launch {
+                if (host.isEmpty()) {
+                    host = LanTransportClient.discoverWindowsHost(this@MainActivity, sec)?.first.orEmpty()
+                    if (host.isNotEmpty()) {
+                        runOnUiThread { hostInput.setText(host) }
+                    }
+                }
+                if (host.isEmpty()) {
+                    runOnUiThread {
+                        statusText.setTextColor(Color.parseColor("#EF4444"))
+                        statusText.text = "No Windows PC found on Wi-Fi — tap Scan Wi-Fi"
+                    }
+                    return@launch
+                }
+                prefs.edit().putString("secret", sec).putString("host", host).apply()
+                val ok = LanTransportClient.sendClipboard(host, 47777, sec, clipText)
+                runOnUiThread {
+                    if (ok) {
+                        statusText.setTextColor(Color.parseColor("#10B981"))
+                        statusText.text = "Encrypted & beamed to $host:47777"
+                    } else {
+                        statusText.setTextColor(Color.parseColor("#EF4444"))
+                        statusText.text = "Could not reach $host:47777 — check Windows Firewall / Wi-Fi"
+                    }
+                }
+            }
+        }
+
+        btnRow.addView(scanBtn)
+        btnRow.addView(sendClipBtn)
+
         pairingCard.addView(cardTitle)
         pairingCard.addView(secretInput)
         pairingCard.addView(hostInput)
-        pairingCard.addView(sendClipBtn)
+        pairingCard.addView(btnRow)
 
         statusCard.addView(statusLabel)
         statusCard.addView(statusText)
@@ -235,12 +309,18 @@ class ClipboardTrampolineActivity : AppCompatActivity() {
         if (!hasFocus) return
         val prefs = getSharedPreferences("airbridge", MODE_PRIVATE)
         val secret = prefs.getString("secret", "airbridge-local-dev-secret").orEmpty()
-        val host = prefs.getString("host", "192.168.1.10").orEmpty()
+        var host = prefs.getString("host", "").orEmpty()
         val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         val txt = cm.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString().orEmpty()
         if (txt.isNotEmpty()) {
             CoroutineScope(Dispatchers.IO).launch {
-                LanTransportClient.sendClipboard(host, 47777, secret, txt)
+                if (host.isEmpty()) {
+                    host = LanTransportClient.discoverWindowsHost(this@ClipboardTrampolineActivity, secret)?.first.orEmpty()
+                    if (host.isNotEmpty()) prefs.edit().putString("host", host).apply()
+                }
+                if (host.isNotEmpty()) {
+                    LanTransportClient.sendClipboard(host, 47777, secret, txt)
+                }
             }
         }
         finish()
@@ -252,7 +332,7 @@ class ShareReceiverActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         val prefs = getSharedPreferences("airbridge", MODE_PRIVATE)
         val secret = prefs.getString("secret", "airbridge-local-dev-secret").orEmpty()
-        val host = prefs.getString("host", "192.168.1.10").orEmpty()
+        var host = prefs.getString("host", "").orEmpty()
 
         when (intent?.action) {
             Intent.ACTION_SEND -> {
@@ -261,15 +341,21 @@ class ShareReceiverActivity : AppCompatActivity() {
                 val uri = intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
                 val mime = intent.type.orEmpty()
                 CoroutineScope(Dispatchers.IO).launch {
-                    if (!sharedText.isNullOrEmpty()) {
-                        LanTransportClient.sendClipboard(host, 47777, secret, sharedText)
-                    } else if (uri != null) {
-                        contentResolver.openInputStream(uri)?.use { stream ->
-                            val bytes = stream.readBytes()
-                            if (mime.startsWith("image/")) {
-                                LanTransportClient.sendImage(host, 47777, secret, bytes)
-                            } else {
-                                LanTransportClient.sendFile(host, 47777, secret, "android_share_${System.currentTimeMillis()}.bin", bytes)
+                    if (host.isEmpty()) {
+                        host = LanTransportClient.discoverWindowsHost(this@ShareReceiverActivity, secret)?.first.orEmpty()
+                        if (host.isNotEmpty()) prefs.edit().putString("host", host).apply()
+                    }
+                    if (host.isNotEmpty()) {
+                        if (!sharedText.isNullOrEmpty()) {
+                            LanTransportClient.sendClipboard(host, 47777, secret, sharedText)
+                        } else if (uri != null) {
+                            contentResolver.openInputStream(uri)?.use { stream ->
+                                val bytes = stream.readBytes()
+                                if (mime.startsWith("image/")) {
+                                    LanTransportClient.sendImage(host, 47777, secret, bytes)
+                                } else {
+                                    LanTransportClient.sendFile(host, 47777, secret, "android_share_${System.currentTimeMillis()}.bin", bytes)
+                                }
                             }
                         }
                     }
@@ -282,17 +368,86 @@ class ShareReceiverActivity : AppCompatActivity() {
 }
 
 object LanTransportClient {
+    fun discoverWindowsHost(context: Context, secret: String): Pair<String, String>? {
+        val roomHash = CryptoEngine.roomHashHex(secret)
+        val wifi = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+        val lock = wifi?.createMulticastLock("airbridge-discovery")?.apply {
+            setReferenceCounted(false)
+            acquire()
+        }
+        return try {
+            val probe = JSONObject()
+                .put("type", "discover")
+                .put("device_name", Build.MODEL ?: "Android")
+                .put("platform", "android")
+                .put("port", 47777)
+                .put("room_hash", roomHash)
+                .toString()
+                .toByteArray()
+
+            DatagramSocket(null).use { sock ->
+                sock.reuseAddress = true
+                sock.broadcast = true
+                sock.soTimeout = 3500
+                sock.bind(java.net.InetSocketAddress(47776))
+
+                // Send active UDP broadcast + subnet directed broadcasts + multicast probe
+                val targets = mutableSetOf("255.255.255.255", "239.255.77.77")
+                runCatching {
+                    NetworkInterface.getNetworkInterfaces()?.toList()?.forEach { nif ->
+                        if (nif.isUp && !nif.isLoopback) {
+                            nif.interfaceAddresses.forEach { ia ->
+                                if (ia.address is Inet4Address && ia.broadcast != null) {
+                                    targets.add(ia.broadcast.hostAddress ?: "")
+                                }
+                            }
+                        }
+                    }
+                }
+                targets.filter { it.isNotBlank() }.forEach { addr ->
+                    runCatching {
+                        sock.send(DatagramPacket(probe, probe.size, InetAddress.getByName(addr), 47776))
+                    }
+                }
+
+                val deadline = System.currentTimeMillis() + 3500
+                val buf = ByteArray(2048)
+                while (System.currentTimeMillis() < deadline) {
+                    val pkt = DatagramPacket(buf, buf.size)
+                    sock.receive(pkt)
+                    val json = JSONObject(String(pkt.data, 0, pkt.length, Charsets.UTF_8))
+                    if (json.optString("room_hash") == roomHash && json.optString("platform") == "windows") {
+                        val ip = json.optString("addr").ifBlank { pkt.address.hostAddress.orEmpty() }
+                        val name = json.optString("device_name", "Windows-PC")
+                        if (ip.isNotBlank()) return Pair(ip, name)
+                    }
+                }
+                null
+            }
+        } catch (_: Exception) {
+            null
+        } finally {
+            runCatching { lock?.release() }
+        }
+    }
+
     fun sendClipboard(host: String, port: Int, secret: String, text: String): Boolean = runCatching {
         val key = CryptoEngine.deriveRoomKey(secret)
         val frame = CryptoEngine.sealFrame(key, CryptoEngine.TYPE_CLIP_TEXT, text.toByteArray(Charsets.UTF_8))
-        Socket(host, port).use { it.getOutputStream().write(frame) }
+        Socket().use { sock ->
+            sock.connect(java.net.InetSocketAddress(host, port), 3500)
+            sock.getOutputStream().write(frame)
+        }
         true
     }.getOrDefault(false)
 
     fun sendImage(host: String, port: Int, secret: String, pngBytes: ByteArray): Boolean = runCatching {
         val key = CryptoEngine.deriveRoomKey(secret)
         val frame = CryptoEngine.sealFrame(key, CryptoEngine.TYPE_CLIP_IMAGE, pngBytes)
-        Socket(host, port).use { it.getOutputStream().write(frame) }
+        Socket().use { sock ->
+            sock.connect(java.net.InetSocketAddress(host, port), 5000)
+            sock.getOutputStream().write(frame)
+        }
         true
     }.getOrDefault(false)
 
@@ -301,7 +456,8 @@ object LanTransportClient {
         val metaJson = JSONObject().put("name", name).put("size", data.size).put("sha256", "").toString()
         val metaFrame = CryptoEngine.sealFrame(key, CryptoEngine.TYPE_FILE_META, metaJson.toByteArray())
         val dataFrame = CryptoEngine.sealFrame(key, CryptoEngine.TYPE_FILE_DATA, data)
-        Socket(host, port).use { sock ->
+        Socket().use { sock ->
+            sock.connect(java.net.InetSocketAddress(host, port), 5000)
             sock.getOutputStream().apply {
                 write(metaFrame)
                 write(dataFrame)
@@ -357,20 +513,6 @@ object LanTransportClient {
                     }
                 }
             }
-        }
-    }
-
-    fun broadcastDiscoveryBeacon(deviceName: String, secret: String) {
-        val payload = JSONObject()
-            .put("device_name", deviceName)
-            .put("platform", "android")
-            .put("port", 47777)
-            .put("room_hash", CryptoEngine.roomHashHex(secret))
-            .toString()
-            .toByteArray()
-        DatagramSocket().use { sock ->
-            val group = InetAddress.getByName("239.255.77.77")
-            sock.send(DatagramPacket(payload, payload.size, group, 47776))
         }
     }
 }

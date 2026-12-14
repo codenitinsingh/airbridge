@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"time"
 
 	"github.com/codenitinsingh/airbridge/src/core/api"
@@ -43,7 +44,12 @@ func broadcastFrame(reg *discovery.Registry, key [32]byte, frameType byte, paylo
 
 func main() {
 	deviceName := envOr("AIRBRIDGE_DEVICE_NAME", "Windows-PC")
-	lanAddr := ":" + envOr("AIRBRIDGE_LAN_PORT", "47777")
+	lanPortStr := envOr("AIRBRIDGE_LAN_PORT", "47777")
+	lanPort, _ := strconv.Atoi(lanPortStr)
+	if lanPort == 0 {
+		lanPort = 47777
+	}
+	lanAddr := "0.0.0.0:" + lanPortStr
 	controlAddr := "127.0.0.1:" + envOr("AIRBRIDGE_CONTROL_PORT", "47778")
 	secret := envOr("AIRBRIDGE_PAIRING_SECRET", "airbridge-local-dev-secret")
 
@@ -62,6 +68,7 @@ func main() {
 
 	srv := &api.Server{
 		DeviceName: deviceName,
+		LANPort:    lanPort,
 		Registry:   reg,
 		OnSendText: func(text string) error {
 			broadcastFrame(reg, key, abcrypto.TypeClipText, []byte(text))
@@ -69,12 +76,13 @@ func main() {
 		},
 	}
 
-	// 1. Start encrypted LAN TCP listener (100% offline zero-cloud local bridge)
-	ln, err := net.Listen("tcp", lanAddr)
+	// 1. Bind encrypted LAN TCP listener on 0.0.0.0 (all interfaces)
+	ln, err := net.Listen("tcp4", lanAddr)
 	if err != nil {
 		log.Fatalf("lan listen failed: %v", err)
 	}
 	defer ln.Close()
+	log.Printf("AirBridge LAN listener bound to %s | Local IPs: %v", lanAddr, discovery.LocalIPv4s())
 
 	go func() {
 		for {
@@ -96,6 +104,7 @@ func main() {
 						guard.MarkApplied(txt)
 						_ = clipboard.WriteText(txt)
 						srv.AddEvent(api.SyncEvent{Direction: "inbound", Type: "clip_text", Preview: txt})
+						tray.Notify("AirBridge — Clipboard Received", txt)
 					case abcrypto.TypeClipImg:
 						guard.MarkAppliedImage(payload)
 						_ = clipboard.WriteImagePNG(payload)
@@ -110,6 +119,7 @@ func main() {
 						}
 						if saved, err := transfer.SaveReceivedFile(downloadDir, meta, payload); err == nil {
 							srv.AddEvent(api.SyncEvent{Direction: "inbound", Type: "clip_image", Preview: filepath.Base(saved)})
+							tray.Notify("AirBridge — Screenshot Received", "Copied to clipboard & saved "+filepath.Base(saved))
 						}
 					case abcrypto.TypeFileMeta:
 						var m transfer.FileMeta
@@ -120,6 +130,7 @@ func main() {
 						if pendingMeta != nil {
 							if saved, err := transfer.SaveReceivedFile(downloadDir, *pendingMeta, payload); err == nil {
 								srv.AddEvent(api.SyncEvent{Direction: "inbound", Type: "file", Preview: filepath.Base(saved)})
+								tray.Notify("AirBridge — File Saved", filepath.Base(saved)+" saved to Downloads\\AirBridge")
 							}
 							pendingMeta = nil
 						}
@@ -129,14 +140,15 @@ func main() {
 		}
 	}()
 
-	// 2. Start LAN multicast beacon & listener
-	go discovery.StartBeacon(stop, discovery.PeerBeacon{
+	// 2. Start LAN multicast + UDP broadcast beacon & active discover responder
+	selfBeacon := discovery.PeerBeacon{
 		DeviceName: deviceName,
 		Platform:   "windows",
-		Port:       47777,
+		Port:       lanPort,
 		RoomHash:   roomHash,
-	})
-	go discovery.StartListener(stop, roomHash, reg)
+	}
+	go discovery.StartBeacon(stop, selfBeacon)
+	go discovery.StartListener(stop, selfBeacon, reg)
 
 	// 3. Start Win32 clipboard watcher (Text + Screenshot/Image)
 	go clipboard.Watch(stop, guard,
@@ -150,7 +162,7 @@ func main() {
 		},
 	)
 
-	// 4. Start loopback-only control API
+	// 4. Start loopback-only control API & Tray Glassmorphism UI
 	go func() {
 		log.Printf("AirBridge control API listening on http://%s", controlAddr)
 		if err := http.ListenAndServe(controlAddr, srv.Handler()); err != nil {
@@ -160,6 +172,6 @@ func main() {
 
 	// 5. Run native Win32 system tray
 	tray.Run(stop, func() {
-		log.Printf("AirBridge active | roomHash=%s... | peers=%d", roomHash[:12], len(reg.List()))
+		log.Printf("AirBridge active | IPs=%v | peers=%d", discovery.LocalIPv4s(), len(reg.List()))
 	})
 }
