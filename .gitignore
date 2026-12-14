@@ -82,3 +82,14 @@ desktop.ini
 *.onnx
 *.safetensors
 *.gguf
+
+# AirBridge specific exclusions
+build/
+dist/
+src/web/dist/
+src/web/node_modules/
+src/android/.gradle/
+src/android/app/build/
+.vercel/
+*.exe
+*.apk
