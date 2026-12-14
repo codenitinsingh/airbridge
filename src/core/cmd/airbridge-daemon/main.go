@@ -99,6 +99,9 @@ func main() {
 					case abcrypto.TypeClipImg:
 						guard.MarkAppliedImage(payload)
 						_ = clipboard.WriteImagePNG(payload)
+						if normalized, err := clipboard.ReadImagePNG(); err == nil && len(normalized) > 0 {
+							guard.MarkAppliedImage(normalized)
+						}
 						sum := sha256.Sum256(payload)
 						meta := transfer.FileMeta{
 							Name:   fmt.Sprintf("screenshot_%d.png", time.Now().UnixMilli()),
