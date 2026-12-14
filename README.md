@@ -6,7 +6,8 @@
 [![Kotlin](https://img.shields.io/badge/Kotlin-Android%20API%2026+-7F52FF?logo=kotlin&logoColor=white)](https://kotlinlang.org/)
 [![React + Vite](https://img.shields.io/badge/React%2019-Vite%206-61DAFB?logo=react&logoColor=black)](https://vite.dev/)
 [![Supabase](https://img.shields.io/badge/Supabase-E2EE%20Relay-3ECF8E?logo=supabase&logoColor=white)](https://supabase.com/)
-[![Version](https://img.shields.io/badge/Version-v1.0.0%20(Update%201)-blue)](#7-update--iteration-history)
+[![Version](https://img.shields.io/badge/Version-v1.1.0%20(Finalized)-blue)](#7-update--iteration-history)
+[![Live Site](https://img.shields.io/badge/Live%20Site-airbridge--murex.vercel.app-000000?logo=vercel)](https://airbridge-murex.vercel.app)
 [![Build](https://img.shields.io/badge/Build-Passing-10B981)](#)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
@@ -31,10 +32,19 @@ Windows and Android lack an ultra-lightweight, privacy-first equivalent to Apple
 ---
 
 ## 3. Live Demo, GIF & UI Screenshots
-Media assets live in `/docs/media/`. Drop your recorded walkthrough GIF and UI captures into `docs/media/` using these exact filenames:
+**Live Web Portal:** [https://airbridge-murex.vercel.app](https://airbridge-murex.vercel.app) ([Privacy Policy](https://airbridge-murex.vercel.app/privacy-policy) | [Terms of Service](https://airbridge-murex.vercel.app/terms-of-service))
 
-![Working Demo](docs/media/demo.gif)
-![Screenshot](docs/media/screenshot-1.png)
+### End-to-End Workflow Preview
+![AirBridge Workflow Demo](docs/media/demo.gif)
+
+### UI Screenshots
+| Live Vercel Landing & Direct Download Hub | Windows Local Tray Companion (`127.0.0.1:47778`) |
+| :---: | :---: |
+| ![Landing & Download Hub](docs/media/screenshot-1.png) | ![Windows Tray Companion](docs/media/screenshot-2.png) |
+
+| 3-Step Setup & Optional E2EE Web Relay |
+| :---: |
+| ![3-Step Guide & Web Relay](docs/media/screenshot-3.png) |
 
 ---
 
@@ -104,14 +114,21 @@ sequenceDiagram
 ---
 
 ## 5. Step-by-Step Installation & Setup
+
+### Option A — Official Pre-Built Downloads (Recommended)
+1. **Windows 11 / 10 (64-bit):** Download [`AirBridge-Windows-x64.exe`](https://github.com/codenitinsingh/airbridge/releases/latest/download/AirBridge-Windows-x64.exe) (~5.6 MB, silent System Tray daemon).
+2. **Android (Android 8–17 Ready):** Download [`AirBridge.apk`](https://github.com/codenitinsingh/airbridge/releases/latest/download/AirBridge.apk) (~5.9 MB) — enable *"Install unknown apps"* when prompted.
+3. **Web Portal:** Visit [https://airbridge-murex.vercel.app](https://airbridge-murex.vercel.app).
+
+### Option B — Build from Source
 ```powershell
 git clone https://github.com/codenitinsingh/airbridge.git
 cd airbridge
 copy config\.env.example .env
 
-# 1. Build Windows Go Daemon (~6.6 MB)
+# 1. Build Windows Go Daemon (~5.6 MB)
 go test -v ./...
-go build -ldflags="-s -w" -o build\airbridge-daemon.exe .\src\core\cmd\airbridge-daemon
+go build -ldflags="-s -w -H=windowsgui" -o build\AirBridge-Windows-x64.exe .\src\core\cmd\airbridge-daemon
 
 # 2. Build Web Companion
 cd src\web
@@ -122,9 +139,12 @@ pnpm build
 ---
 
 ## 6. How to Run & Usage
-1. **Windows Daemon:** Run `.\build\airbridge-daemon.exe` — an AirBridge icon appears in your Windows System Tray and listens on `47777` (LAN) and `127.0.0.1:47778` (local control API).
-2. **Android App:** Open `src/android` in Android Studio, build/install onto your device, enter the same pairing secret, and add the **AirBridge Sync** Quick Settings tile for 1-tap clipboard push.
-3. **Web Companion:** Open the live Vercel URL, enter the same pairing secret, and push/copy end-to-end encrypted snippets across any network.
+1. **Start on Windows:** Run `AirBridge-Windows-x64.exe` (allow Windows Firewall on your Private/Wi-Fi network if prompted). Right-click the System Tray icon and choose **Open AirBridge Companion** (`http://127.0.0.1:47778/`) to view your auto-detected LAN IPv4 and recent transfers.
+2. **Connect on Android:** Open **AirBridge** on your phone on the same Wi-Fi network—it automatically discovers your Windows PC via UDP broadcast (`:47776`) with zero manual IP typing.
+3. **Sync Text, Screenshots & Files:**
+   - **Windows → Android:** Copy text or a screenshot on Windows; it encrypts via AES-256-GCM and beams to your paired Android device over `:47777`.
+   - **Android → Windows:** Tap **Push Clipboard**, use the **AirBridge Sync** Quick Settings tile, or use Android's **Share Sheet** on any text/screenshot/file. Windows shows a tray balloon notification and auto-copies text/images to your clipboard or saves files to `~/Downloads/AirBridge`.
+4. **Optional Cross-Network Web Relay:** Open [https://airbridge-murex.vercel.app](https://airbridge-murex.vercel.app), enter the same pairing secret, and send client-side WebCrypto AES-256-GCM snippets over Supabase Realtime.
 
 ---
 
@@ -132,6 +152,7 @@ pnpm build
 | Update | Version | Milestones & Resolved Issues |
 | :--- | :--- | :--- |
 | **#1** | `v1.0.0` | Built Go Win32 Tray/Clipboard daemon (4/4 tests passing), native Kotlin Android client (Quick Tile trampoline + Share Sheet + BLE fallback), Vite/React Web Companion, Supabase E2EE schema + RLS, and security audit (`0` CVEs, `0` secret leaks). |
+| **#2** | `v1.1.0` | Added bidirectional PNG ↔ `CF_DIB` screenshot sync, fixed inbound image echo loop, added `0.0.0.0:47777` LAN bind, automatic Android Wi-Fi UDP discovery (removed hardcoded IP), Windows tray balloon notifications, Google-level Vercel UI + `/privacy-policy` & `/terms-of-service`, unified GitHub Releases (`latest`), branded [Official Company PDF](docs/AirBridge_Official_Company_Docs.pdf), and live screenshots + workflow GIF. |
 
 ---
 
