@@ -36,7 +36,7 @@ jobs:
       - name: Assemble Debug APK
         working-directory: src/android
         run: |
-          gradle assembleDebug --no-daemon
+          gradle assembleDebug --no-daemon --max-workers=2
           cp app/build/outputs/apk/debug/app-debug.apk ../../AirBridge.apk
 
       - name: Upload AirBridge.apk Artifact
